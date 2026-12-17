@@ -1,0 +1,7 @@
+.venv/
+models/
+data/
+features/
+__pycache__/
+.DS_Store
+results/slides/marigold_architecture.jpg
