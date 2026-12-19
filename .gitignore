@@ -1,6 +1,7 @@
 .venv/
 models/
-data/
+data/*
+!data/README.md
 features/
 __pycache__/
 .DS_Store

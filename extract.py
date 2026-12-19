@@ -9,8 +9,9 @@ By default Marigold runs the U-Net four times (passes), feeding its latest depth
 time. Only the first pass is run here. Its depth input is pure noise, so anything a layer knows
 about depth was worked out from the image, not copied from an earlier guess.
 
-This is the slow step. It saves every 25 images and can be stopped at any time: running it again
-carries on from the last save, and probe.py works on however many images are done.
+This is the slow step (about 1.5 hours on an Apple-silicon Mac). It saves every 25 images and can
+be stopped at any time: running it again carries on from the last save, and probe.py works on
+however many images are done. The first run downloads Marigold (2.6 GB) into models/.
 
 Run:  python extract.py               all images
       python extract.py --limit 100   only the first 100
@@ -25,20 +26,39 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from diffusers import MarigoldDepthPipeline
+from huggingface_hub import snapshot_download
 from PIL import Image
 
 import stimuli
 
 ROOT = Path(__file__).parent
 MODEL = ROOT / "models" / "marigold-depth-v1-1"
+MODEL_ID = "prs-eth/marigold-depth-v1-1"  # on Hugging Face
 OUT = ROOT / "features"
 RESOLUTION = 768   # Marigold's default working resolution
 CHUNK = 25         # images per output file
 DEPTH_SIZE = 192   # side of the depth maps kept on disk
 
 
-def load_marigold(device="mps", dtype=torch.float16):
-    pipe = MarigoldDepthPipeline.from_pretrained(MODEL, variant="fp16", torch_dtype=dtype,
+def download_marigold():
+    """Fetch the half-precision weights and the configs, if they are not on disk yet."""
+    if not (MODEL / "model_index.json").exists():
+        snapshot_download(MODEL_ID, local_dir=MODEL,
+                          allow_patterns=["*.json", "*.txt", "*.fp16.safetensors"])
+
+
+def pick_device():
+    """The results were made on an Apple GPU (mps) in half precision. Other machines work too,
+    but their numbers can differ slightly."""
+    if torch.backends.mps.is_available():
+        return "mps", torch.float16
+    if torch.cuda.is_available():
+        return "cuda", torch.float16
+    return "cpu", torch.float32
+
+
+def load_marigold(device, dtype):
+    pipe = MarigoldDepthPipeline.from_pretrained(MODEL, variant="fp16", dtype=dtype,
                                                  local_files_only=True)
     pipe.set_progress_bar_config(disable=True)
     pipe.to(device)
@@ -155,14 +175,16 @@ def main():
     args = parser.parse_args()
     rows = json.loads((stimuli.DATA / "images.json").read_text())[:args.limit]
     OUT.mkdir(exist_ok=True)
-    pipe = load_marigold()
+    download_marigold()
+    device, dtype = pick_device()
+    pipe = load_marigold(device, dtype)
     pooler = SpherePooler(pipe.unet)
 
     start, done = time.time(), 0
     for first in range(0, len(rows), CHUNK):
         path = OUT / f"chunk_{first:05d}.npz"
         chunk = rows[first:first + CHUNK]
-        if path.exists() and len(np.load(path)["names"]) == len(chunk):
+        if path.exists() and list(np.load(path)["names"]) == [row["name"] for row in chunk]:
             continue
         features, depth, maps = zip(*[process(pipe, pooler, row) for row in chunk])
         if not all(np.isfinite(f).all() for f in features):
@@ -175,7 +197,8 @@ def main():
         partial.rename(path)
         layers = {"names": pooler.names, "widths": pooler.widths}
         (OUT / "layers.json").write_text(json.dumps(layers))
-        torch.mps.empty_cache()
+        if device == "mps":
+            torch.mps.empty_cache()
         done += len(chunk)
         pace = (time.time() - start) / done
         left = (len(rows) - first - len(chunk)) * pace / 60
