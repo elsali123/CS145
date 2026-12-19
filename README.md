@@ -102,3 +102,14 @@ Even though Marigold's final output may be incorrect, this does not mean that it
 Marigold, like most other monocular depth models, is trained mostly on real imagery and on depth maps captured by specialized depth cameras. My experiment's scene setups are very likely ones Marigold has never been trained on. Therefore, a major limitation of this project is the unrealistic data source.
 
 Additionally, linear probes do not check whether Marigold actually uses the output of any particular layer in its final output. One potential future direction is to extract the vector representation of depth for each layer and use it as a steering vector. We could scale the vector at each layer, keeping all other layers constant, and check whether the change affects the magnitude of the final output.
+
+## Reproducing the results
+
+To reproduce the results, install the dependencies (Python 3.13), then run one command from the top folder of the repository. It renders the images, downloads Marigold, runs the probes and draws every figure in `results/`:
+
+```
+pip install -r requirements.txt
+bash reproduce.sh
+```
+
+How to obtain the data, and what each data file holds, is described in [data/README.md](data/README.md).
